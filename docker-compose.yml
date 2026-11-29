@@ -1,0 +1,23 @@
+# swarm-lab.yml
+x-node: &node
+  image: docker:dind
+  privileged: true                # required for Docker-in-Docker
+  environment:
+    DOCKER_TLS_CERTDIR: ""        # plain TCP on 2375, fine for a local lab
+  networks: [lab]
+
+services:
+  manager1:
+    <<: *node
+    hostname: manager1
+    ports:
+      - "8080:8080"               # so you can reach published services from your host
+  worker1:
+    <<: *node
+    hostname: worker1
+  worker2:
+    <<: *node
+    hostname: worker2
+
+networks:
+  lab:
