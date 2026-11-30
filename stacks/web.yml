@@ -1,0 +1,23 @@
+# Deploy or update:  m stack deploy -c /stacks/web.yml demo
+# Services are named <stack>_<service>: demo_web, demo_node-agent
+services:
+  web:
+    image: traefik/whoami          # replies with its container hostname
+    environment:
+      WHOAMI_NAME: v1              # change to v2 and redeploy to see a rolling update
+    ports:
+      - "8080:80"                  # routing mesh: port 8080 on every node
+    deploy:
+      replicas: 3
+      update_config:
+        parallelism: 1             # replace one task at a time
+        delay: 10s
+        failure_action: rollback   # undo the update automatically if new tasks fail
+      rollback_config:
+        parallelism: 1             # roll back one task at a time too
+
+  node-agent:
+    image: alpine
+    command: sleep 1d
+    deploy:
+      mode: global                 # exactly one task on every node
