@@ -34,6 +34,9 @@ sudo docker compose up -d
 sudo docker compose ps
 ```
 
+`manager1` mounts the repo's `stacks/` folder at `/stacks`. If you edit `docker-compose.yml`
+while the lab is running, run `sudo docker compose up -d` again to apply it.
+
 Add these shell aliases so you can run Docker commands on each node:
 
 ```bash
@@ -82,19 +85,25 @@ m node inspect manager1 --pretty
 
 ---
 
-## 3. Services
+## 3. Services (from a compose file)
 
-A **service** is the desired state ("run 3 copies of nginx"). Swarm runs it as **tasks**,
+A **service** is the desired state ("run 3 copies of whoami"). Swarm runs it as **tasks**,
 and each task is one container on some node.
 
-```bash
-# whoami replies with its container hostname, which makes load balancing easy to see
-m service create --name web --replicas 3 --publish 8080:80 traefik/whoami
+You describe services in a compose file and deploy them as a **stack**. Swarm reads the
+`deploy:` section. This repo has one stack file, [`stacks/web.yml`](stacks/web.yml),
+mounted into `manager1` at `/stacks`. It has two services:
 
-m service ls                    # all services
-m service ps web                # tasks and the node each one runs on
-m service inspect web --pretty  # configuration
-m service logs -f web           # logs from all replicas
+- `web`: 3 copies of `traefik/whoami` on port 8080
+- `node-agent`: one `alpine` container on every node (global mode)
+
+```bash
+m stack deploy -c /stacks/web.yml demo
+
+m stack ls                       # all stacks
+m stack services demo            # services, named demo_<service>
+m stack ps demo                  # tasks and the node each one runs on
+m service logs -f demo_web       # logs from all replicas
 ```
 
 Test the **routing mesh**. Port 8080 is published on every node, and manager1's port 8080
@@ -106,53 +115,34 @@ for i in $(seq 6); do curl -s localhost:8080 | grep Hostname; done
 
 The hostname changes because requests are spread across the replicas.
 
-> Only port **8080** is mapped from manager1 to your host. To test other published ports
-> (8081, 8083, ...), run the request from inside a node:
-> `sudo docker compose exec manager1 wget -qO- localhost:8081`
+### Change the stack: edit the file and deploy again
 
-### Scale
+`stack deploy` is also the update command. Swarm changes only what differs from the file.
 
-```bash
-m service scale web=6
-m service ps web
-m service scale web=2
-```
+- **Scale:** set `replicas: 6`, then run `m stack deploy -c /stacks/web.yml demo` and `m service ps demo_web`.
+- **Rolling update:** change `WHOAMI_NAME: v1` to `v2` and deploy again. Run `m service ps demo_web`
+  to see tasks replaced one at a time, 10s apart, and `curl -s localhost:8080` to see `Name: v2`.
 
-### Rolling update and rollback
+### Rollback
+
+Swarm remembers the previous version of each service, so you can go back one step:
 
 ```bash
-m service create --name nginx --replicas 4 --publish 8081:80 \
-  --update-parallelism 1 --update-delay 10s nginx:1.26
-
-m service update --image nginx:1.27 nginx   # replaces tasks one at a time
-m service ps nginx                          # old tasks show as "Shutdown"
-m service rollback nginx                    # go back to the previous spec
+m service rollback demo_web     # back to the previous spec (WHOAMI_NAME=v1)
+m service ps demo_web           # tasks are replaced again, one at a time
+curl -s localhost:8080 | grep Name
 ```
 
-Other things you can change on a running service:
+> The rollback only changes the running service. `stacks/web.yml` still says `v2`, so
+> change it back to `v1` too, or the next `stack deploy` updates it to `v2` again.
 
-```bash
-m service update --env-add FOO=bar web
-m service update --limit-memory 128M --reserve-cpu 0.1 web
-m service update --publish-add 8082:80 web
-m service update --force web                # redeploy without changing anything
-```
+**Automatic rollback:** `web.yml` sets `failure_action: rollback`. If new tasks fail during
+an update, Swarm stops the update and rolls back on its own. To try it, set `image:` to
+something that doesn't exist (for example `traefik/whoami:nope`), deploy, and watch
+`m service ps demo_web`. Then fix the file.
 
-### Global services
-
-A global service runs one task on every node, which suits agents such as log or metrics
-collectors:
-
-```bash
-m service create --name node-agent --mode global alpine sleep 1d
-m service ps node-agent
-```
-
-### Remove services
-
-```bash
-m service rm web nginx node-agent
-```
+`docker service` commands such as `m service scale demo_web=2` also work, but the next
+`stack deploy` resets anything that differs from the file.
 
 ---
 
@@ -161,18 +151,12 @@ m service rm web nginx node-agent
 ```bash
 # Drain a node: its tasks move to other nodes (use this before maintenance)
 m node update --availability drain worker1
-m service ps web
+m stack ps demo
 m node update --availability active worker1
 
 # Pause a node: it keeps its current tasks but gets no new ones
 m node update --availability pause worker2
-
-# Labels and placement constraints
-m node update --label-add zone=blue worker1
-m service create --name blue --replicas 2 \
-  --constraint 'node.labels.zone==blue' nginx:alpine
-m service create --name only-workers --replicas 2 \
-  --constraint 'node.role==worker' nginx:alpine
+m node update --availability active worker2
 
 # Promote or demote a node
 m node promote worker1
@@ -180,19 +164,31 @@ m node ls                       # MANAGER STATUS shows Leader / Reachable
 m node demote worker1
 ```
 
+### Placement constraints
+
+To keep `web` off the manager, add this under `web.deploy` in `stacks/web.yml` and deploy again:
+
+```yaml
+      placement:
+        constraints:
+          - node.role == worker
+```
+
+You can also use your own labels: `m node update --label-add zone=blue worker1`, then
+`node.labels.zone == blue`.
+
 ### Simulate a node failure
 
 ```bash
-m service create --name ha --replicas 6 nginx:alpine
-m service ps ha
+m stack ps demo
 sudo docker compose stop worker2     # "pull the plug"
 m node ls                       # worker2 becomes Down after a few seconds
-m service ps ha                 # its tasks are rescheduled on other nodes
+m service ps demo_web           # its tasks are rescheduled on other nodes
 sudo docker compose start worker2
 ```
 
 > Swarm does **not** move tasks back to a node when it comes back. Use
-> `m service update --force ha` to spread them out again.
+> `m service update --force demo_web` to spread them out again.
 
 ### Remove a node
 
@@ -205,32 +201,22 @@ m node rm worker2               # on a manager, after it shows Down
 
 ## 5. Overlay networks
 
-Services on the same overlay network can reach each other by service name, from any node.
+`stack deploy` creates an overlay network for the stack (`demo_default`), and every service
+in the stack joins it. Services reach each other by name, from any node.
+
+`node-agent` runs on every node, so use the one on manager1 as a client:
 
 ```bash
-m network create -d overlay --attachable appnet
-m network ls
-
-m service create --name api --network appnet --replicas 2 traefik/whoami
-m service create --name client --network appnet alpine sleep 1d
-
-# Find the node that runs the client task, then exec into it on that node
-m service ps client
-# e.g. if it runs on worker1:
-w1 ps --filter name=client -q
-w1 exec -it <container-id> wget -qO- http://api    # service name works through built-in DNS
-```
-
-`api` resolves to a virtual IP (VIP) that load-balances across the replicas.
-`tasks.api` resolves to each task's own IP:
-
-```bash
-w1 exec -it <container-id> nslookup tasks.api
+m network ls                    # demo_default, driver overlay, scope swarm
+CID=$(sudo docker compose exec -T manager1 docker ps -q --filter name=demo_node-agent)
+m exec -it $CID wget -qO- http://web       # "web" resolves through built-in DNS
+m exec -it $CID nslookup web               # one virtual IP (VIP) that load-balances
+m exec -it $CID nslookup tasks.demo_web    # one IP per task
 ```
 
 ---
 
-## 6. Secrets and configs
+## 6. Secrets
 
 Secrets are encrypted in the swarm and mounted only into the services that use them,
 at `/run/secrets/<name>`.
@@ -238,75 +224,55 @@ at `/run/secrets/<name>`.
 ```bash
 printf 'supersecret' | sudo docker compose exec -T manager1 docker secret create db_password -
 m secret ls
-
-m service create --name db \
-  --secret db_password \
-  -e POSTGRES_PASSWORD_FILE=/run/secrets/db_password \
-  postgres:16-alpine
-
 m secret inspect db_password    # metadata only, never the value
 ```
 
-Configs work the same way but are not encrypted. Use them for plain config files:
+Give it to `node-agent` by adding this to `stacks/web.yml`, then deploy again:
 
-```bash
-printf 'server { listen 80; location / { return 200 "hello from config\\n"; } }' \
-  | sudo docker compose exec -T manager1 docker config create nginx_conf -
+```yaml
+  node-agent:
+    # ...existing lines...
+    secrets:
+      - db_password
 
-m service create --name cfg --publish 8083:80 \
-  --config source=nginx_conf,target=/etc/nginx/conf.d/default.conf \
-  nginx:alpine
+secrets:                        # top level, next to services:
+  db_password:
+    external: true              # created with the CLI above, so it is not in the repo
 ```
 
-Secrets and configs cannot be changed in place. To rotate one, create a new one and run
-`service update --secret-rm old --secret-add new`.
+```bash
+CID=$(sudo docker compose exec -T manager1 docker ps -q --filter name=demo_node-agent)
+m exec $CID cat /run/secrets/db_password
+```
+
+**Configs** (`docker config create`, top-level `configs:`) work the same way but are not
+encrypted, so use them for plain config files. Neither can be changed in place. To rotate
+one, create it under a new name and point the stack file at it.
 
 ---
 
-## 7. Stacks (compose files on a swarm)
-
-A **stack** deploys a whole compose file as swarm services. The `deploy:` section is what
-Swarm reads.
+## 7. Stack commands
 
 ```bash
-cat <<'EOF' | sudo docker compose exec -T manager1 docker stack deploy -c - demo
-services:
-  web:
-    image: traefik/whoami
-    ports:
-      - "8080:80"
-    networks: [front]
-    deploy:
-      replicas: 3
-      update_config:
-        parallelism: 1
-        delay: 5s
-      restart_policy:
-        condition: on-failure
-networks:
-  front:
-    driver: overlay
-EOF
+m stack ls                       # all stacks
+m stack services <stack>         # its services and replica counts
+m stack ps <stack>               # its tasks
+m stack deploy -c <file> <stack> # create, or update after editing the file
+m stack rm <stack>               # remove its services and networks
 ```
 
-Remove the `web` service from section 3 first (`m service rm web`), because both use port 8080.
+A stack file is a normal compose file, with two differences:
 
-```bash
-m stack ls
-m stack services demo
-m stack ps demo
-curl -s localhost:8080
-
-# Re-run the same deploy command with changes to update the stack
-m stack rm demo
-```
+- `docker stack deploy` ignores `build:`, so images must already be built and pullable.
+- `docker compose up` ignores most of `deploy:`, so use `stack deploy` for these files.
 
 ---
 
 ## 8. Cleanup
 
 ```bash
-m service rm $(sudo docker compose exec -T manager1 docker service ls -q)   # all services
+m stack rm demo
+m secret rm db_password
 sudo docker compose down -v          # removes the whole lab
 ```
 
@@ -336,7 +302,7 @@ and repeat section 2.
 | Network  | `docker network create -d overlay <net>`          | Multi-host network                   |
 | Secrets  | `docker secret create <name> -`                   | Create a secret from stdin           |
 | Configs  | `docker config create <name> <file>`              | Create a config                      |
-| Stacks   | `docker stack deploy -c file.yml <stack>`         | Deploy or update a stack             |
+| Stacks   | `docker stack deploy -c file.yml <stack>`         | Create services from a compose file, or update them |
 |          | `docker stack services\|ps\|rm <stack>`           | Inspect or remove a stack            |
 
 ### Things to remember
@@ -344,4 +310,4 @@ and repeat section 2.
 - Run swarm management commands (`node`, `service`, `stack`, `secret`) on a **manager**.
 - Use an **odd number of managers** (1, 3, 5). With 3 managers, the swarm survives losing 1.
 - Ports swarm uses: `2377/tcp` (management), `7946/tcp+udp` (node gossip), `4789/udp` (overlay traffic).
-- `docker compose up` ignores most of `deploy:`. `docker stack deploy` ignores `build:`, so images must already be built and pullable.
+- Keep services in stack files and change them by editing the file and running `stack deploy` again.

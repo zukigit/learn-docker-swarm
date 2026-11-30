@@ -12,6 +12,8 @@ services:
     hostname: manager1
     ports:
       - "8080:8080"               # so you can reach published services from your host
+    volumes:
+      - ./stacks:/stacks:ro       # stack files, for `docker stack deploy -c /stacks/...`
   worker1:
     <<: *node
     hostname: worker1
