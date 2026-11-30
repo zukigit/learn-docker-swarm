@@ -9,6 +9,9 @@ services:
       - "8080:80"                  # routing mesh: port 8080 on every node
     deploy:
       replicas: 3
+      placement:
+        constraints:
+          - node.role == worker    # never run web on a manager
       update_config:
         parallelism: 1             # replace one task at a time
         delay: 10s
