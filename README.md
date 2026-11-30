@@ -172,12 +172,17 @@ m node demote worker1
 
 ### Placement constraints
 
-To keep `web` off the manager, add this under `web.deploy` in `stacks/web.yml` and deploy again:
+`stacks/web.yml` keeps `web` off the manager with this under `web.deploy`:
 
 ```yaml
       placement:
         constraints:
           - node.role == worker
+```
+
+```bash
+m service ps demo_web           # all 3 tasks on worker1 / worker2, none on manager1
+curl -s localhost:8080          # still works: manager1's routing mesh forwards to a worker
 ```
 
 You can also use your own labels: `m node update --label-add zone=blue worker1`, then
