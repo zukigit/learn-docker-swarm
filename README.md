@@ -8,7 +8,7 @@ multi-node swarm on a single machine.
 
 ## 0. Prerequisites
 
-- Docker Engine with the Compose plugin (`docker compose version`)
+- Docker Engine with the Compose plugin (`sudo docker compose version`). Commands here use `sudo`; drop it if your user is in the `docker` group.
 - `curl` on the host
 - **The `br_netfilter` kernel module.** Swarm's overlay and ingress networks need it
   inside the DinD nodes. Without it, published ports and service-to-service traffic
@@ -30,25 +30,25 @@ multi-node swarm on a single machine.
 ## 1. Start the lab
 
 ```bash
-docker compose up -d
-docker compose ps
+sudo docker compose up -d
+sudo docker compose ps
 ```
 
 Add these shell aliases so you can run Docker commands on each node:
 
 ```bash
-alias m='docker compose exec manager1 docker'   # run docker on manager1
-alias w1='docker compose exec worker1 docker'   # run docker on worker1
-alias w2='docker compose exec worker2 docker'   # run docker on worker2
+alias m='sudo docker compose exec manager1 docker'   # run docker on manager1
+alias w1='sudo docker compose exec worker1 docker'   # run docker on worker1
+alias w2='sudo docker compose exec worker2 docker'   # run docker on worker2
 ```
 
 > `docker compose exec` gives the command a TTY by default. When you pipe something
-> into a command (`... | m secret create ...`), use `docker compose exec -T manager1 docker ...`.
+> into a command (`... | m secret create ...`), use `sudo docker compose exec -T manager1 docker ...`.
 
 To get a shell inside a node instead:
 
 ```bash
-docker compose exec manager1 sh
+sudo docker compose exec manager1 sh
 ```
 
 ---
@@ -60,7 +60,7 @@ docker compose exec manager1 sh
 m swarm init --advertise-addr eth0
 
 # Get the worker join token
-TOKEN=$(docker compose exec -T manager1 docker swarm join-token -q worker)
+TOKEN=$(sudo docker compose exec -T manager1 docker swarm join-token -q worker)
 
 # Join both workers (manager1 resolves by name on the compose network)
 w1 swarm join --token "$TOKEN" manager1:2377
@@ -108,7 +108,7 @@ The hostname changes because requests are spread across the replicas.
 
 > Only port **8080** is mapped from manager1 to your host. To test other published ports
 > (8081, 8083, ...), run the request from inside a node:
-> `docker compose exec manager1 wget -qO- localhost:8081`
+> `sudo docker compose exec manager1 wget -qO- localhost:8081`
 
 ### Scale
 
@@ -185,10 +185,10 @@ m node demote worker1
 ```bash
 m service create --name ha --replicas 6 nginx:alpine
 m service ps ha
-docker compose stop worker2     # "pull the plug"
+sudo docker compose stop worker2     # "pull the plug"
 m node ls                       # worker2 becomes Down after a few seconds
 m service ps ha                 # its tasks are rescheduled on other nodes
-docker compose start worker2
+sudo docker compose start worker2
 ```
 
 > Swarm does **not** move tasks back to a node when it comes back. Use
@@ -236,7 +236,7 @@ Secrets are encrypted in the swarm and mounted only into the services that use t
 at `/run/secrets/<name>`.
 
 ```bash
-printf 'supersecret' | docker compose exec -T manager1 docker secret create db_password -
+printf 'supersecret' | sudo docker compose exec -T manager1 docker secret create db_password -
 m secret ls
 
 m service create --name db \
@@ -251,7 +251,7 @@ Configs work the same way but are not encrypted. Use them for plain config files
 
 ```bash
 printf 'server { listen 80; location / { return 200 "hello from config\\n"; } }' \
-  | docker compose exec -T manager1 docker config create nginx_conf -
+  | sudo docker compose exec -T manager1 docker config create nginx_conf -
 
 m service create --name cfg --publish 8083:80 \
   --config source=nginx_conf,target=/etc/nginx/conf.d/default.conf \
@@ -269,7 +269,7 @@ A **stack** deploys a whole compose file as swarm services. The `deploy:` sectio
 Swarm reads.
 
 ```bash
-cat <<'EOF' | docker compose exec -T manager1 docker stack deploy -c - demo
+cat <<'EOF' | sudo docker compose exec -T manager1 docker stack deploy -c - demo
 services:
   web:
     image: traefik/whoami
@@ -306,11 +306,11 @@ m stack rm demo
 ## 8. Cleanup
 
 ```bash
-m service rm $(docker compose exec -T manager1 docker service ls -q)   # all services
-docker compose down -v          # removes the whole lab
+m service rm $(sudo docker compose exec -T manager1 docker service ls -q)   # all services
+sudo docker compose down -v          # removes the whole lab
 ```
 
-To start over with a fresh swarm, run `docker compose down -v && docker compose up -d`
+To start over with a fresh swarm, run `sudo docker compose down -v && sudo docker compose up -d`
 and repeat section 2.
 
 ---
