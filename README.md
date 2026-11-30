@@ -4,8 +4,11 @@ A local Docker Swarm playground. `docker-compose.yml` starts three Docker-in-Doc
 containers (`manager1`, `worker1`, `worker2`) on one network, so you can build a real
 multi-node swarm on a single machine.
 
-How Swarm works behind the scenes: [`docs/swarm-behind-the-scenes.drawio`](docs/swarm-behind-the-scenes.drawio)
-(open it in draw.io, app.diagrams.net, or the VS Code draw.io extension).
+How Swarm works behind the scenes (open them in draw.io, app.diagrams.net, or the VS Code draw.io extension):
+
+- [`docs/swarm-behind-the-scenes.drawio`](docs/swarm-behind-the-scenes.drawio): stack deploy (control plane) and networking (data plane)
+- [`docs/swarm-updates-and-more.drawio`](docs/swarm-updates-and-more.drawio): rolling updates, rollback, task lifecycle,
+  self-healing, Raft leader election, and how secrets reach a container
 
 ---
 
