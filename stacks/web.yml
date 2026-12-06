@@ -4,11 +4,11 @@ services:
   web:
     image: traefik/whoami          # replies with its container hostname
     environment:
-      WHOAMI_NAME: v1              # change to v2 and redeploy to see a rolling update
+      WHOAMI_NAME: v2              # change to v2 and redeploy to see a rolling update
     ports:
       - "8080:80"                  # routing mesh: port 8080 on every node
     deploy:
-      replicas: 3
+      replicas: 4
       placement:
         constraints:
           - node.role == worker    # never run web on a manager
@@ -24,3 +24,9 @@ services:
     command: sleep 1d
     deploy:
       mode: global                 # exactly one task on every node
+    secrets:
+      - db_password                # mounted at /run/secrets/db_password
+
+secrets:                           # top level, next to services:
+  db_password:
+    external: true                 # created with the CLI, so it is not in the repo
